@@ -1,0 +1,49 @@
+{
+  "LOG": true,
+  "LOG_LEVEL": "info",
+  "HOST": "127.0.0.1",
+  "PORT": 3456,
+  "APIKEY": "",
+  "API_TIMEOUT_MS": 600000,
+  "NON_INTERACTIVE_MODE": false,
+
+  "_comment_providers": "在 Providers 数组里配置后端。把 <你的xxx-key> 换成真实 key。国内可直连。",
+  "Providers": [
+    {
+      "name": "zhipu",
+      "api_base_url": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+      "api_key": "<你的智谱GLM-key>",
+      "models": [
+        "glm-5.2"
+      ],
+      "transformer": {
+        "use": ["openrouter"]
+      }
+    },
+    {
+      "name": "deepseek",
+      "api_base_url": "https://api.deepseek.com/chat/completions",
+      "api_key": "<你的DeepSeek-key>",
+      "models": [
+        "deepseek-chat",
+        "deepseek-reasoner"
+      ],
+      "transformer": {
+        "use": ["deepseek"],
+        "deepseek-chat": {
+          "use": ["tooluse"]
+        }
+      }
+    }
+  ],
+
+  "_comment_router": "Router 决定不同场景默认用哪个 provider,model。格式: provider名,model名",
+  "Router": {
+    "default": "zhipu,glm-5.2",
+    "background": "zhipu,glm-5.2",
+    "think": "deepseek,deepseek-reasoner",
+    "longContext": "zhipu,glm-5.2",
+    "longContextThreshold": 60000,
+    "webSearch": "zhipu,glm-5.2"
+  }
+}
