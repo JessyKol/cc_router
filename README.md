@@ -1,127 +1,100 @@
-# claude-code-router 可移植配置包
+# cc_router
 
-让 **Claude Code 跑非 Anthropic 的模型**(智谱 GLM / DeepSeek 等),省钱、国内可直连。
-原理:claude-code-router (ccr) 在本地起一个代理,把 Claude Code 发出的 Anthropic 格式
-请求翻译成 OpenAI 格式,转发给 GLM/DeepSeek,再把响应翻回去。Claude Code 全程以为
-自己在跟 Anthropic 说话。
+Claude Code / Codex 的 CCR 3 安装与启动入口。一次只选择一个客户端，使用 CCR 自己的配置目录；直接运行原生 `claude`、`codex` 仍使用各自原生配置。
 
-```
-Claude Code  --(Anthropic格式)-->  ccr 本地代理  --(OpenAI格式)-->  智谱GLM / DeepSeek
-```
+## 安装或更新
 
-## 这个包里有什么
+环境：macOS / Linux、Node.js 22+、npm，以及所需的 Claude Code / Codex CLI。CCR 版本固定在 `CCR_VERSION`，当前适配 3.1.3。
 
-| 文件 | 作用 |
-|------|------|
-| `install.sh` | 一键安装脚本(国内镜像加速,幂等可重复跑) |
-| `config.json` | ccr 配置模板,已接好智谱 GLM + DeepSeek,留好 key 占位符 |
-| `README.md` | 本说明 |
-
-整个包只有几 KB,**拷到任何装了 Node 的机器上就能用**,依赖在目标机现装。
-
----
-
-## 在新机器上使用(3 步)
-
-### 前置:要有 Node.js 18+
 ```bash
-node -v   # 没有的话,国内从 https://registry.npmmirror.com/-/binary/node/ 下二进制
+cd ~/github/cc_router
+bash install.sh && source ~/.claude-code-router/install-shell.sh
 ```
 
-### 第 1 步:跑安装脚本
+同一条命令可用于重装或更新。安装器会：
+
+- 将 CCR 安装到 `~/.claude-code-router/runtime/`，不依赖原有全局 CCR。
+- 验证 `better-sqlite3` 是否可加载；缺失时尝试安装、重建，再验证。
+- 备份被更新的脚本和 SQLite 配置，保留现有供应商、API Key、其他配置与历史。
+- 将 Claude Code / Codex 档案设置为 `scope: ccr`，最多保留一个已启用档案。新安装默认都不启用。
+- 把简短命令加入 shell 配置；`source` 让当前终端立即使用新版入口。
+- 更新前停止正在运行的 CCR。安装完成后使用 `ccr claude` / `ccr codex` 重新启动。
+
+可选安装 Claude Code CLI：`bash install.sh --with-cc`。Codex CLI 需单独安装。
+
+首次配置供应商：
+
 ```bash
-cd ccr-portable
-bash install.sh            # 只装 ccr + 写配置
-# 或
-bash install.sh --with-cc  # 顺带把 Claude Code 本体也装上
+ccr ui --no-gateway
 ```
-脚本会:
-- 用淘宝镜像装 `@musistudio/claude-code-router`
-- 把 `config.json` 复制到 `~/.claude-code-router/config.json`(旧配置自动备份)
 
-### 第 2 步:填入真实 API key
-编辑 `~/.claude-code-router/config.json`,把占位符换成真 key:
-- `<你的智谱GLM-key>` → 智谱开放平台的 key(https://open.bigmodel.cn)
-- `<你的DeepSeek-key>` → DeepSeek 的 key(https://platform.deepseek.com)
+在管理界面填写 API Key、确认模型 ID，并启用需要的供应商。模板里的模型名只是示例，以自己的账户可用模型为准。仓库的 `config.json` 是初始化模板，不要在仓库中填真实密钥。运行配置保存在 `~/.claude-code-router/config.sqlite`；已有 SQLite 时，修改模板不会覆盖它。
 
-只填你要用的那个 provider 即可,另一个可以留着或删掉。
+## 日常命令
 
-### 第 3 步:启动并使用
+| 命令 | 行为 |
+|---|---|
+| `ccr` | 打开单选菜单，只切换配置；菜单结束后按提示启动 |
+| `ccr claude` | 只启用 Claude Code，自动启动网关并进入 CLI |
+| `ccr codex` | 只启用 Codex，自动启动网关并进入 CLI |
+| `ccr code` | `ccr claude` 的兼容别名 |
+| `ccr start` | 只启动后台网关，不进入客户端 |
+| `ccr stop` | 停止后台网关，保留 CCR 当前所选档案 |
+| `ccr off` | 停止后台网关，并清空 CCR 当前所选档案 |
+| `ccr status` | 查看 CCR 当前所选档案，不是网关存活探测 |
+| `ccr ui` | 打开管理界面并启动网关；尚未配置供应商时用 `--no-gateway` |
+| `ccr serve` | 在前台运行管理服务与网关 |
+| `ccr sync-skills` | 重新发现并链接所选档案的共享资源 |
+
+`ccr claude`、`ccr codex` 会占用当前终端，供 CLI 交互。退出客户端后后台网关继续运行，方便下次使用；不用时可以执行 `ccr stop`。`ccr off` 比它多做的只是清空 CCR 档案选择，不切换系统 VPN，也不改变原生 `claude` / `codex` 的配置。
+
+切换目标时会先停止已有网关，切换配置后重新启动；请在当前 CCR 客户端退出后切换。无需同时代理两个客户端。
+
+## 配置隔离与 skills
+
+- 代理配置位于 `~/.claude-code-router/profiles/<profile-id>/`，不写入原生 `~/.claude/settings.json` 或 `~/.codex/config.toml`。
+- Claude Code 启动前自动发现 `~/.claude/skills/` 下的技能，包含 `synced/<同步ID>/` 中已下载的技能，逐个建立软链；排除隐藏目录及 `.trash`。
+- 不固定同步 ID。下次启动会更新移动后的链接；运行中新增技能可先运行 `ccr sync-skills`，再在 Claude Code 中运行 `/reload-skills`。
+- 原生的 `commands`、`agents`、`rules`、`CLAUDE.md` 若存在，也会链接到 Claude Code 档案。Codex 档案共享原生 `skills` 和 `AGENTS.md`。
+- 只处理共享资源；同名独立文件保留原内容并提示，不覆盖。插件/MCP 的注册配置需在所用档案中单独配置。
+
+如果以前已经被 CCR 接管了全局配置，可以用已有 `.ccr-original` 备份恢复。先预览，再执行：
+
 ```bash
-ccr start    # 启动本地路由器(后台常驻)
-ccr code     # 通过路由器拉起 Claude Code(自动设好环境变量)
-```
-`ccr code` 等价于:设好 `ANTHROPIC_BASE_URL=http://127.0.0.1:3456` 后运行 `claude`。
-
-常用命令:
-```bash
-ccr status   # 看路由器状态
-ccr stop     # 停止
-ccr restart  # 重启(改完 config.json 后用)
-ccr ui       # 打开 Web 配置界面(可视化改配置)
+node ~/.claude-code-router/restore-native-configs.cjs
+node ~/.claude-code-router/restore-native-configs.cjs --apply
 ```
 
----
-
-## config.json 字段说明
-
-### Providers(后端列表)
-每个 provider 一个对象:
-- `name` —— 自己起的标识(在 Router 里引用)
-- `api_base_url` —— 该家的 OpenAI 兼容 chat completions 端点(注意要带 `/chat/completions` 全路径)
-- `api_key` —— 真实 key
-- `models` —— 这家可用的模型名列表
-- `transformer` —— 格式转换器。不同家接口有细微差异,用对应 transformer 适配:
-  - 智谱:`{"use": ["openrouter"]}`(通用 OpenAI 兼容)
-  - DeepSeek:`{"use": ["deepseek"]}`(deepseek 专用,处理它的 reasoning 字段)
-
-### Router(路由规则)
-决定不同场景默认调哪个模型,格式 `provider名,model名`:
-- `default` —— 默认模型(普通对话/编码)
-- `background` —— 后台轻量任务(用便宜的小模型,如 glm-4.5-flash)
-- `think` —— 需要深度推理时(这里配了 deepseek-reasoner)
-- `longContext` —— 上下文超过 `longContextThreshold`(默认 60000 token)时切的模型
-- `webSearch` —— 联网搜索任务
-
-### 在 Claude Code 里手动切模型
-进入 claude 后,用斜杠命令临时切:
-```
-/model zhipu,glm-5.2
-/model deepseek,deepseek-reasoner
-```
-
----
+恢复脚本默认清空 CCR 档案选择；可加 `--agent claude` 或 `--agent codex`，只启用指定的隔离档案。脚本会备份当前文件，只撤销 CCR 管理项并保留无关更新。没有原始备份时会停止，不猜测凭据。恢复后重启客户端加载配置。
 
 ## 排错
 
-**`ccr: command not found`**
-ccr 装好了但不在 PATH。把全局 bin 加进 shell 配置:
+**`Profile "claude" was not found or is disabled`**：通常仍调用了原版全局 CCR，检查：
+
 ```bash
-echo 'export PATH="'"$(npm config get prefix)"'/bin:$PATH"' >> ~/.zshrc
-source ~/.zshrc
+source ~/.claude-code-router/install-shell.sh
+command -v ccr
 ```
 
-**请求报 401 / 鉴权失败**
-config.json 里的 key 没填或填错。检查 `~/.claude-code-router/config.json`。
+输出应为 `~/.claude-code-router/bin/ccr` 展开后的绝对路径。若仍指向别处，用 `type -a ccr` 检查自行设置的同名 alias / function。
 
-**工具调用(读写文件/跑命令)行为异常**
-说明该模型的 function calling 兼容性不完美。优先用 **GLM-5.2** 或 **deepseek-chat**
-(两者工具调用支持较好)。deepseek-reasoner 推理强但工具调用偶尔抽风,适合 `think` 场景。
+**SQLite bindings 缺失**：重新运行安装器。它会验证模块，并尝试安装或重建。重建需要平台编译工具（macOS 的 Xcode Command Line Tools，Linux 的 Python / make / C++ 编译器）；Node 升级后也可能需要重建。
 
-**改了 config.json 不生效**
-ccr 是常驻进程,改完要 `ccr restart`。
+**没有可用模型**：用 `ccr ui --no-gateway` 检查供应商是否启用、Key 和模型 ID 是否正确。
 
-**国内装包慢/超时**
-脚本已用淘宝镜像(registry.npmmirror.com)。若仍慢,手动设全局:
+**安装下载慢**：默认使用 npmmirror；可指定 registry，不改全局 npm 设置：
+
 ```bash
-npm config set registry https://registry.npmmirror.com
+CCR_NPM_REGISTRY=https://registry.npmjs.org bash install.sh
 ```
 
----
+安装路径可用 `CCR_INSTALL_DIR` 指定，末级目录必须是 `.claude-code-router`。shell 配置默认使用 `.zshrc` 或 `.bashrc`，可用 `CCR_SHELL_RC` 指定其他文件。源码与任何 SQLite 数据库、密钥、运行历史及平台二进制应分开保存。
 
-## 备注
+## 验证
 
-- ccr 端口默认 `3456`,如冲突在 config.json 改 `PORT`。
-- 模型名(如 `glm-4.6`)以各家平台文档为准,会随版本更新,用前确认。
-- 想加更多后端(如通义千问 Qwen、Kimi 等),在 Providers 里照葫芦画瓢加一项即可,
-  只要那家提供 OpenAI 兼容接口。
+```bash
+bash -n install.sh
+node tests/run.cjs
+```
+
+测试使用临时安装目录和模拟 npm / CCR CLI，不调用模型 API、不修改原生客户端配置。SQLite 测试需要已经安装并可加载的私有运行环境，默认从 `~/.claude-code-router` 读取，或通过 `CCR_TEST_RUNTIME` 指定其根目录。

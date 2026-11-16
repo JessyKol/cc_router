@@ -1,0 +1,43 @@
+#!/bin/sh
+ccr_command_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+ccr_node=${CCR_NODE_BIN:-node}
+case "${1:-}" in
+  ''|select|menu)
+    if [ "$#" -gt 0 ]; then shift; fi
+    exec "$ccr_node" "$ccr_command_root/select-agent.cjs" "$@"
+    ;;
+  claude|code)
+    shift
+    exec "$ccr_node" "$ccr_command_root/select-agent.cjs" claude --launch "$@"
+    ;;
+  codex)
+    shift
+    exec "$ccr_node" "$ccr_command_root/select-agent.cjs" codex --launch "$@"
+    ;;
+  off|status)
+    exec "$ccr_node" "$ccr_command_root/select-agent.cjs" "$@"
+    ;;
+  sync-skills)
+    exec "$ccr_node" "$ccr_command_root/shared-profile-resources.cjs"
+    ;;
+  --help|-h|help)
+    cat <<'HELP'
+ccr              选择要代理的客户端（只切换配置）
+ccr claude       只代理 Claude Code，自动启动网关和 CLI
+ccr codex        只代理 Codex，自动启动网关和 CLI
+ccr off          停止网关并清空 CCR 所选档案
+ccr status       查看 CCR 当前所选档案
+ccr sync-skills  刷新所选档案的共享 skills
+ccr start        启动后台网关
+ccr stop         停止后台网关，保留所选档案
+ccr ui|serve      CCR 管理界面 / 前台服务
+HELP
+    exit 0
+    ;;
+  stop)
+    ;;
+  *)
+    "$ccr_node" "$ccr_command_root/shared-profile-resources.cjs" || exit "$?"
+    ;;
+esac
+exec "$ccr_node" "$ccr_command_root/runtime.cjs" "$@"

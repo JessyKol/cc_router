@@ -1,97 +1,65 @@
 #!/usr/bin/env bash
-#
-# claude-code-router 可移植安装脚本
-# ----------------------------------
-# 在任意一台装了 Node.js 的机器上跑这一条脚本，即可：
-#   1) 装好 claude-code-router (ccr)
-#   2) 把同目录下的 config.json 写入 ~/.claude-code-router/config.json
-#   3) （可选）装 Claude Code 本体
-#
-# 针对中国大陆网络做了镜像加速。
-#
-# 用法：
-#   bash install.sh            # 装 ccr + 写配置
-#   bash install.sh --with-cc  # 顺带装 Claude Code 本体
-#
 set -euo pipefail
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CN_REGISTRY="https://registry.npmmirror.com"
+CCR_DIR="${CCR_INSTALL_DIR:-$HOME/.claude-code-router}"
+REGISTRY="${CCR_NPM_REGISTRY:-https://registry.npmmirror.com}"
 WITH_CC=0
-
 for arg in "$@"; do
   case "$arg" in
     --with-cc) WITH_CC=1 ;;
-    *) echo "未知参数: $arg" ; exit 1 ;;
+    --help|-h) printf '%s\n' '用法：bash install.sh [--with-cc]' '保留已有配置，安装 CCR 3 单选隔离入口。'; exit 0 ;;
+    *) printf '未知参数：%s\n' "$arg" >&2; exit 1 ;;
   esac
 done
-
-say()  { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
-warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*"; }
-err()  { printf '\033[1;31m[x]\033[0m %s\n' "$*" >&2; }
-
-# ---- 1. 前置检查 ----
-if ! command -v node >/dev/null 2>&1; then
-  err "未检测到 Node.js。请先安装 Node 18+（建议用淘宝镜像的 nvm 或直接下二进制）。"
-  err "  Node 二进制镜像: https://registry.npmmirror.com/-/binary/node/"
-  exit 1
+command -v node >/dev/null || { echo '需要 Node.js 22 或更高版本。' >&2; exit 1; }
+command -v npm >/dev/null || { echo '需要 npm。' >&2; exit 1; }
+NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])')"
+[ "$NODE_MAJOR" -ge 22 ] || { echo '需要 Node.js 22 或更高版本；未执行安装。' >&2; exit 1; }
+# CCR 3 derives its config root from an internal home override.
+[ "$(basename "$CCR_DIR")" = '.claude-code-router' ] || { echo 'CCR_INSTALL_DIR 必须以 .claude-code-router 结尾。' >&2; exit 1; }
+if [ -f "$CCR_DIR/service.json" ]; then
+  [ -x "$CCR_DIR/bin/ccr" ] || { echo '请先关闭正在运行的 CCR，再重新安装。' >&2; exit 1; }
+  "$CCR_DIR/bin/ccr" stop
+  [ ! -f "$CCR_DIR/service.json" ] || { echo 'CCR 服务未停止，取消更新。' >&2; exit 1; }
 fi
-if ! command -v npm >/dev/null 2>&1; then
-  err "未检测到 npm。"
-  exit 1
-fi
-
-NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
-if [ "$NODE_MAJOR" -lt 18 ]; then
-  warn "Node 版本为 v$(node -v | tr -d v)，ccr 建议 18+。继续，但可能有兼容问题。"
-fi
-
-say "Node: $(node -v) | npm: $(npm -v)"
-
-# ---- 2. 安装 ccr（国内镜像加速）----
-if command -v ccr >/dev/null 2>&1; then
-  say "ccr 已安装: $(ccr -v 2>/dev/null || echo '未知版本')"
-else
-  say "正在用淘宝镜像安装 @musistudio/claude-code-router ..."
-  npm install -g @musistudio/claude-code-router --registry="$CN_REGISTRY"
-fi
-
-# 找出全局 bin 目录，确认 ccr 在 PATH
-GLOBAL_BIN="$(npm config get prefix)/bin"
-if ! command -v ccr >/dev/null 2>&1; then
-  warn "ccr 装好了但不在 PATH。请把下面这行加进你的 ~/.zshrc 或 ~/.bashrc："
-  warn "  export PATH=\"$GLOBAL_BIN:\$PATH\""
-fi
-
-# ---- 3. 写入配置 ----
-CCR_DIR="$HOME/.claude-code-router"
-mkdir -p "$CCR_DIR"
-
-if [ -f "$CCR_DIR/config.json" ]; then
-  BK="$CCR_DIR/config.json.bak.$(date +%Y%m%d%H%M%S)"
-  cp "$CCR_DIR/config.json" "$BK"
-  warn "已存在旧配置，备份到: $BK"
-fi
-
-cp "$SCRIPT_DIR/config.json" "$CCR_DIR/config.json"
-say "配置已写入: $CCR_DIR/config.json"
-
-# ---- 4. 可选：装 Claude Code 本体 ----
-if [ "$WITH_CC" -eq 1 ]; then
-  if command -v claude >/dev/null 2>&1; then
-    say "Claude Code 已安装: $(claude --version 2>/dev/null || echo '未知')"
-  else
-    say "正在用淘宝镜像安装 Claude Code 本体 ..."
-    npm install -g @anthropic-ai/claude-code --registry="$CN_REGISTRY"
+CCR_VERSION="$(tr -d '\r\n' < "$SCRIPT_DIR/CCR_VERSION")"
+RUNTIME_DIR="$CCR_DIR/runtime/ccr-$CCR_VERSION"
+mkdir -p "$CCR_DIR/bin" "$CCR_DIR/backups" "$RUNTIME_DIR"
+health() {
+  node - "$SCRIPT_DIR/runtime.cjs" "$CCR_DIR" <<'JS'
+const {loadDatabase}=require(process.argv[2]);
+const Database=loadDatabase(process.argv[3]);
+const db=new Database(':memory:');
+if(db.prepare('SELECT 1 AS ok').get().ok!==1)process.exit(1);
+db.close();
+JS
+}
+if ! health >/dev/null 2>&1; then
+  printf '安装私有运行环境 CCR %s ...\n' "$CCR_VERSION"
+  npm install --prefix "$RUNTIME_DIR" "@musistudio/claude-code-router@$CCR_VERSION" --registry="$REGISTRY" --no-audit --no-fund --ignore-scripts=false
+  if ! health >/dev/null 2>&1; then
+    printf '%s\n' '重建 better-sqlite3 本地模块 ...'
+    npm rebuild --prefix "$RUNTIME_DIR" better-sqlite3 --foreground-scripts --ignore-scripts=false
   fi
 fi
-
-# ---- 5. 收尾提示 ----
-echo
-say "安装完成。下一步："
-echo "  1) 编辑 $CCR_DIR/config.json，把 <你的xxx-key> 换成真实 API key"
-echo "  2) 启动路由器:   ccr start"
-echo "  3) 通过路由器跑 Claude Code:   ccr code"
-echo "     （ccr code 会自动设置 ANTHROPIC_BASE_URL 指向本地路由器并拉起 claude）"
-echo
-say "如需切换模型，在 claude 里用 /model provider,model  例如:  /model zhipu,glm-4.6"
+health || { echo 'SQLite 验证失败，请检查编译工具和 Node 版本后重试。' >&2; exit 1; }
+BACKUP_DIR="$CCR_DIR/backups/scripts-$(date +%Y%m%d-%H%M%S)-$$"
+mkdir -p "$BACKUP_DIR"
+for file in CCR_VERSION runtime.cjs initialize-config.cjs shell-config.cjs select-agent.cjs shared-profile-resources.cjs restore-native-configs.cjs install-shell.sh; do
+  if [ -f "$CCR_DIR/$file" ]; then cp -p "$CCR_DIR/$file" "$BACKUP_DIR/$(basename "$file")"; fi
+  if [ "$SCRIPT_DIR" != "$CCR_DIR" ]; then cp "$SCRIPT_DIR/$file" "$CCR_DIR/$file"; fi
+done
+for file in ccr ccr-select; do
+  if [ -f "$CCR_DIR/bin/$file" ]; then cp -p "$CCR_DIR/bin/$file" "$BACKUP_DIR/bin-$file"; fi
+  if [ "$SCRIPT_DIR" != "$CCR_DIR" ]; then cp "$SCRIPT_DIR/bin/$file" "$CCR_DIR/bin/$file"; fi
+  chmod 755 "$CCR_DIR/bin/$file"
+done
+cp "$SCRIPT_DIR/config.json" "$CCR_DIR/config.example.json"
+node "$CCR_DIR/initialize-config.cjs"
+CCR_INSTALL_DIR="$CCR_DIR" node "$CCR_DIR/shell-config.cjs"
+if [ "$WITH_CC" -eq 1 ] && ! command -v claude >/dev/null 2>&1; then
+  npm install -g @anthropic-ai/claude-code --registry="$REGISTRY" --ignore-scripts=false
+fi
+printf '\n%s\n' '安装完成，供应商配置和 API Key 已保留。'
+printf '当前终端执行：source "%s/install-shell.sh"\n' "$CCR_DIR"
+printf '%s\n' '首次使用：ccr ui --no-gateway，在界面填入 API Key 并启用供应商。' '之后使用：ccr claude 或 ccr codex；仅停网关：ccr stop。' '退出客户端会保留后台网关；ccr off 会停网关并清空 CCR 所选档案，与 VPN 无关。'
