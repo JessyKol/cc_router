@@ -45,10 +45,53 @@ ccr ui --no-gateway
 | `ccr ui` | 打开管理界面并启动网关；尚未配置供应商时用 `--no-gateway` |
 | `ccr serve` | 在前台运行管理服务与网关 |
 | `ccr sync-skills` | 重新发现并链接所选档案的共享资源 |
+| `ccr vision` | 查看图片分流状态；`set 供应商/模型` 启用，`off` 关闭图片分流 |
 
 `ccr claude`、`ccr codex` 会占用当前终端，供 CLI 交互。退出客户端后后台网关继续运行，方便下次使用；不用时可以执行 `ccr stop`。`ccr off` 比它多做的只是清空 CCR 档案选择，不切换系统 VPN，也不改变原生 `claude` / `codex` 的配置。
 
 切换目标时会先停止已有网关，切换配置后重新启动；请在当前 CCR 客户端退出后切换。无需同时代理两个客户端。
+
+## 续接历史会话与 CLI 参数
+
+`ccr claude` 会自动把原生参数透传到 Claude Code，无需手动添加 CCR 的 `--` 分隔符：
+
+```bash
+ccr claude --resume                 # 打开历史会话选择
+ccr claude --resume '会话ID或名称'   # 续接指定会话
+ccr claude --continue               # 续接当前目录最近会话
+ccr claude -r                      # --resume 的短参数
+ccr claude -c                      # --continue 的短参数
+ccr codex resume --last            # 透传给 Codex 的子命令与参数
+```
+
+历史仍按 CCR 隔离档案保存。当前档案的 `CLAUDE_CONFIG_DIR` 与原生 Claude 的目录不同，`ccr claude --resume` 和原生 `claude --resume` 的会话列表可能不同；没有把两套历史目录软链或合并。不同 CCR 档案的历史也分别保存。
+
+`--preview` 放在目标名称后第一位时，仍是启动器的预览选项，不启动客户端。使用底层选择入口时，写成 `ccr select claude --launch -- --resume`，分隔符后全部作为原生 CLI 参数。
+
+## 图片请求分流
+
+应用支持把含图片的请求交给另一个支持视觉的 Gemini / GPT 等模型；普通请求仍沿用 GLM 或其他已选模型。分流默认关闭，不预置 API Key，也不会自动注册外部供应商。
+
+1. 重装后运行 `ccr ui`，在供应商页面接入自己的 Gemini、OpenAI 或兼容服务，填写 Key，添加并启用支持图片和工具调用的准确模型 ID。
+2. 用 `ccr vision set` 指定完整的 `供应商/模型`。下面是格式示例，需替换为自己已配置的名称：
+
+```bash
+ccr vision set 'gemini/实际视觉模型ID' --preview
+ccr vision set 'gemini/实际视觉模型ID'
+# 或选择自己已配置的 GPT 视觉模型：
+# ccr vision set 'openai/实际视觉模型ID'
+ccr claude
+```
+
+- `ccr vision` / `ccr vision status`：查看图片分流目标。
+- `ccr vision off`：只移除本项目创建的图片规则，不停止整个 CCR，也不清空客户端选择。运行中的网关会重启以应用变化。
+- 图片分流规则放在自定义规则列表最前面。使用 CCR 的结构化图片检测结果，不把文本里的 `image` 字样误判成图片。
+- 图片仍在历史上下文中时，后续请求继续使用视觉模型；直到请求中不再包含图片后，才沿用原模型。不删除图片内容，也不把图片先压缩为文字。
+- 图片请求的模型回退设置为关闭，避免视觉服务失败后又退回不识图的纯文本模型。普通请求的现有路由和回退规则保持原样。
+- 启用分流时会为当前已启用供应商的模型声明网关图片输入能力，让客户端能够上传图片；关闭时恢复原值。原值保存在独立的 CCR 配置记录中，恢复只修改对应能力标记，保留其他元数据更新。
+- 修改前备份 SQLite；修改时若网关运行则先停再启，建议在当前 CCR CLI 退出后配置。已打开的客户端需重新启动，以刷新模型能力列表。
+- 添加新供应商或模型后可再次运行 `ccr vision set` 刷新能力声明。若目标供应商后来被停用或删除，启动器会提示修复目标或执行 `ccr vision off`。
+- 重装保留分流规则和相关恢复记录。测试只模拟路由与服务启停，实际图片识别效果还需接入自己的 API 后验证。
 
 ## 配置隔离与 skills
 

@@ -5,6 +5,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { prepareResources } = require('./shared-profile-resources.cjs');
 const { runtime, loadDatabase, serviceEnv } = require('./runtime.cjs');
+const { assertVisionRouting } = require('./vision-routing.cjs');
 const root = __dirname;
 const choices = { claude: { agent: 'claude-code', label: 'Claude Code', legacy: 'claudeCode' }, codex: { agent: 'codex', label: 'Codex', legacy: 'codex' }, off: { label: '清空 CCR 所选档案' } };
 function normalizeChoice(value) {
@@ -20,6 +21,7 @@ function selectOnly(input, value) {
   if (!Array.isArray(profiles)) throw new Error('CCR 配置中没有 Agent 档案。');
   let selected;
   if (target !== 'off') {
+    assertVisionRouting(config);
     const matching = profiles.filter(p => p.agent === choices[target].agent);
     selected = matching.find(p => p.enabled) || matching[0];
     if (!selected) throw new Error('未找到 ' + choices[target].label + ' 档案，请先在 CCR 管理界面创建。');
@@ -70,9 +72,12 @@ async function askChoice(config) {
   finally { readline.close(); }
 }
 async function main() {
-  const args = process.argv.slice(2);
+  const allArgs = process.argv.slice(2);
+  const separator = allArgs.indexOf('--');
+  const args = separator < 0 ? allArgs : allArgs.slice(0, separator);
+  const agentArgs = separator < 0 ? [] : allArgs.slice(separator + 1);
   if (args.includes('--help') || args.includes('-h')) {
-    console.log('用法：ccr-select [claude|codex|off|status] [--preview] [--launch]\n不带参数：交互选择。--launch：选择后启动所选 CLI。');
+    console.log('用法：ccr-select [claude|codex|off|status] [--preview] [--launch] [-- CLI参数...]\n不带参数：交互选择。--launch：选择后启动所选 CLI。');
     return;
   }
   for (const arg of args.filter(a => a.startsWith('-'))) {
@@ -80,6 +85,7 @@ async function main() {
   }
   const positional = args.filter(a => !a.startsWith('-'));
   if (positional.length > 1) throw new Error('每次只能选择一个代理目标。');
+  if (agentArgs.length && (!args.includes('--launch') || ['off', 'status'].includes(positional[0]))) throw new Error('CLI 参数仅用于启动客户端，请使用 ccr claude 参数 或 ccr codex 参数。');
   const Database = loadDatabase(root);
   let db = new Database(path.join(root, 'config.sqlite'), { readonly: true, fileMustExist: true });
   let current;
@@ -117,7 +123,7 @@ async function main() {
   const resources = prepareResources(profile);
   if (resources.conflicts.length || resources.ambiguous.length) console.error('共享资源有同名内容，已保留原文件：' + [...resources.conflicts, ...resources.ambiguous].join('、'));
   if (wasRunning || args.includes('--launch')) runCcr(['start', '--no-open']);
-  if (args.includes('--launch')) runCcr([profile.id, 'cli'], true);
+  if (args.includes('--launch')) runCcr([profile.id, 'cli', '--', ...agentArgs], true);
   else console.log('启动所选 CLI：ccr ' + target);
 }
 module.exports = { normalizeChoice, selectOnly, status };

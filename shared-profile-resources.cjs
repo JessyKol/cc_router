@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { loadDatabase } = require('./runtime.cjs');
+const { assertVisionRouting } = require('./vision-routing.cjs');
 function stat(file) { try { return fs.lstatSync(file); } catch (error) { if(error.code==='ENOENT')return null; throw error; } }
 function skillFolders(source) {
   const result = new Map(), visited = new Set();
@@ -97,6 +98,7 @@ function prepareEnabled(options = {}) {
   const db = new Database(path.join(root,'config.sqlite'),{readonly:true,fileMustExist:true});
   try {
     const config=JSON.parse(db.prepare("SELECT value_json FROM app_config WHERE key='default'").get().value_json);
+    assertVisionRouting(config);
     const active = (config.profile?.enabled === false ? [] : config.profile?.profiles || []).filter(p=>p.enabled);
     const managed = active.filter(p=>['claude-code','codex'].includes(p.agent));
     if (managed.length > 1 || managed.some(p=>p.scope !== 'ccr')) throw new Error('请先执行 ccr select claude、ccr select codex 或 ccr off，启用单个隔离档案。');

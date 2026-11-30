@@ -7,6 +7,7 @@ const {selectOnly}=require('../select-agent.cjs');
 const {prepareResources}=require('../shared-profile-resources.cjs');
 const {restoreClaude,restoreCodex}=require('../restore-native-configs.cjs');
 const {installShell}=require('../shell-config.cjs');
+const {RULE_ID,assertVisionRouting,imageCapabilities}=require('../vision-routing.cjs');
 const repo=path.resolve(__dirname,'..');
 const actualRoot=process.env.CCR_TEST_RUNTIME || path.join(os.homedir(),'.claude-code-router');
 const Database=loadDatabase(actualRoot);
@@ -61,6 +62,24 @@ fs.writeFileSync(path.join(binding,'index.js'),args[0]==='install'?'throw new Er
   assert.ok(!fs.existsSync(path.join(root,'service.json')));
   assert.deepEqual(readConfig(root),config);
   passed('ccr stop 只停止网关，完整保留所选档案和配置');
+  // Native options must survive both the shim and upstream CCR argument parser.
+  for(const nativeArgs of [['--resume'],['--resume','session with spaces'],['--continue'],['-r','session-id'],['-c'],['--help'],['--','--resume','session-id'],['--append-system-prompt','keep spaces; $HOME remains literal']]) {
+    run(ccr,['claude',...nativeArgs]);
+    const forwarded=JSON.parse(fs.readFileSync(cliLog,'utf8').trim().split('\n').at(-1));
+    const expectedArgs=nativeArgs[0]==='--'?nativeArgs.slice(1):nativeArgs;
+    assert.deepEqual(forwarded,['default-claude-code','cli','--',...expectedArgs]);
+  }
+  run(ccr,['code','--continue']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(cliLog,'utf8').trim().split('\n').at(-1)),['default-claude-code','cli','--','--continue']);
+  const noLaunchLog=fs.readFileSync(cliLog,'utf8');
+  run(ccr,['claude','--preview','--resume']);
+  assert.equal(fs.readFileSync(cliLog,'utf8'),noLaunchLog);
+  run(ccr,['select','status','--','--resume'],1);
+  assert.equal(fs.readFileSync(cliLog,'utf8'),noLaunchLog);
+  passed('Claude resume/continue/短参数/会话ID/带空格参数/显式分隔符准确透传；预览不启动');
+  run(ccr,['codex','resume','--last']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(cliLog,'utf8').trim().split('\n').at(-1)),['default-codex','cli','--','resume','--last']);
+  passed('Codex resume 子命令和参数透传，仍保持客户端单选');
   run(ccr,['codex']);config=readConfig(root);
   assert.equal(config.profile.profiles.filter(p=>p.enabled).length,1);assert.equal(config.profile.profiles.find(p=>p.enabled).agent,'codex');
   assert.ok(config.profile.profiles.every(p=>p.scope==='ccr'));
@@ -79,6 +98,59 @@ fs.writeFileSync(path.join(binding,'index.js'),args[0]==='install'?'throw new Er
   assert.equal((fs.readFileSync(rc,'utf8').match(/# >>> CCR local commands >>>/g)||[]).length,1);
   assert.ok(fs.readdirSync(path.join(root,'backups')).some(n=>n.endsWith('.sqlite')));
   passed('重装先停服务，保留 API Key、选择和无关配置，健康运行环境无需重复下载');
+  // Image routing uses CCR's structured hasImage summary, never keyword matching.
+  editConfig(root,c=>{
+    c.Providers.push({name:'vision-test',enabled:true,api_key:'vision-test-key',models:['gemini-vision','gpt-vision']});
+    c.Router.rules=[{id:'user-rule',name:'preserve',enabled:false}];
+    c.Router.fallback={mode:'model-chain',models:['zhipu/glm-5.3'],retryCount:1};
+  });
+  const beforeVision=readConfig(root),beforeInvalidLog=fs.readFileSync(cliLog,'utf8');
+  run(ccr,['vision','set','missing/model'],1);
+  run(ccr,['vision','set','vision-test/gemini-vision','--preview']);
+  run(ccr,['vision','set','vision-test/gemini-vision','--bad'],1);
+  assert.deepEqual(readConfig(root),beforeVision);assert.equal(fs.readFileSync(cliLog,'utf8'),beforeInvalidLog);
+  run(ccr,['start']);
+  run(ccr,['vision','set','vision-test/gemini-vision']);
+  let withVision=readConfig(root),rule=withVision.Router.rules[0];
+  assert.equal(rule.id,RULE_ID);assert.equal(withVision.Router.rules[1].id,'user-rule');
+  assert.deepEqual(withVision.profile,beforeVision.profile);assert.equal(withVision.Providers[0].api_key,beforeVision.Providers[0].api_key);
+  assert.ok(withVision.Providers.filter(p=>p.enabled!==false).every(p=>p.models.every(m=>p.modelMetadata[m].capabilities.imageInput===true)));
+  assert.deepEqual(withVision.Router.fallback,beforeVision.Router.fallback);assert.equal(rule.fallback.mode,'off');
+  assert.ok(fs.existsSync(path.join(root,'service.json')));
+  let evaluate=new Function('input','api',rule.script.source);
+  assert.equal(evaluate({summary:{hasImage:false},body:{messages:[{role:'user',content:'image 图片'}]}}),null);
+  const imageBodies=[
+    {messages:[{role:'user',content:[{type:'image',source:{type:'base64',media_type:'image/png',data:'fixture'}}]}]},
+    {messages:[{role:'user',content:[{type:'image_url',image_url:{url:'data:image/png;base64,fixture'}}]}]},
+    {input:[{role:'user',content:[{type:'input_image',image_url:'https://example.invalid/image.png'}]}]},
+    {messages:[{role:'user',content:[{type:'image'}]},{role:'assistant',content:'earlier screenshot'},{role:'user',content:'continue'}]}
+  ];
+  for(const body of imageBodies){const result=evaluate({summary:{hasImage:true},body});assert.equal(result.model,'vision-test/gemini-vision');assert.equal(result.fallback.mode,'off');assert.equal(body.model,undefined);}
+  passed('图片规则覆盖两类 API 和历史图片，纯文本不匹配，不回退纯文本模型，保留其他规则与凭据');
+  run(ccr,['vision','set','vision-test/gpt-vision']);
+  withVision=readConfig(root);assert.equal(withVision.Router.rules.filter(r=>r.id===RULE_ID).length,1);
+  assert.equal(withVision.Router.rules[0].rewrites[0].value,'vision-test/gpt-vision');
+  const invalidVision=structuredClone(withVision);invalidVision.Providers.find(p=>p.name==='vision-test').enabled=false;
+  assert.throws(()=>assertVisionRouting(invalidVision));
+  run('bash',['install.sh']);
+  assert.deepEqual(readConfig(root).Router,withVision.Router);
+  assert.equal(readConfig(root).Providers.find(p=>p.name==='vision-test').api_key,'vision-test-key');
+  assert.ok(fs.readdirSync(path.join(root,'backups')).some(n=>n.startsWith('vision-routing-')));
+  run(ccr,['vision','off']);config=readConfig(root);
+  assert.deepEqual(config.Router.rules,[{id:'user-rule',name:'preserve',enabled:false}]);
+  assert.deepEqual(config.profile,withVision.profile);assert.deepEqual(config.Providers,beforeVision.Providers);
+  assert.ok(!fs.existsSync(path.join(root,'service.json')));
+  passed('视觉模型可替换、停用校验、服务启停、SQLite 备份、重装保留、仅关闭自有图片规则');
+  const metadataFixture={Providers:[{name:'p',models:['a','b'],modelMetadata:{a:{capabilities:{imageInput:false,webSearch:true},contextWindow:123}}}]};
+  const overlay=imageCapabilities(metadataFixture,[],true);
+  assert.equal(overlay.config.Providers[0].modelMetadata.a.capabilities.imageInput,true);
+  assert.deepEqual(imageCapabilities(overlay.config,overlay.state,false).config,metadataFixture);
+  overlay.config.Providers[0].modelMetadata.a.contextWindow=456;
+  assert.equal(imageCapabilities(overlay.config,overlay.state,false).config.Providers[0].modelMetadata.a.contextWindow,456);
+  const reapplied=imageCapabilities(overlay.config,overlay.state,true);
+  assert.equal(imageCapabilities(reapplied.config,reapplied.state,false).config.Providers[0].modelMetadata.a.capabilities.imageInput,false);
+  passed('客户端图片能力随分流启用，关闭后恢复原值，保留用户对其他元数据的更新');
+
   // Exercise legacy imports without a pre-existing SQLite database.
   const legacyRoot=path.join(temp,'legacy/.claude-code-router');
   fs.mkdirSync(path.join(legacyRoot,'runtime'),{recursive:true});fs.symlinkSync(path.join(root,'runtime','ccr-'+VERSION),path.join(legacyRoot,'runtime','ccr-'+VERSION));

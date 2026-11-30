@@ -6,13 +6,19 @@ case "${1:-}" in
     if [ "$#" -gt 0 ]; then shift; fi
     exec "$ccr_node" "$ccr_command_root/select-agent.cjs" "$@"
     ;;
-  claude|code)
+  claude|code|codex)
+    case "$1" in
+      codex) ccr_target=codex ;;
+      *) ccr_target=claude ;;
+    esac
     shift
-    exec "$ccr_node" "$ccr_command_root/select-agent.cjs" claude --launch "$@"
-    ;;
-  codex)
-    shift
-    exec "$ccr_node" "$ccr_command_root/select-agent.cjs" codex --launch "$@"
+    if [ "${1:-}" = '--preview' ]; then
+      shift
+      if [ "${1:-}" = '--' ]; then shift; fi
+      exec "$ccr_node" "$ccr_command_root/select-agent.cjs" "$ccr_target" --launch --preview -- "$@"
+    fi
+    if [ "${1:-}" = '--' ]; then shift; fi
+    exec "$ccr_node" "$ccr_command_root/select-agent.cjs" "$ccr_target" --launch -- "$@"
     ;;
   off|status)
     exec "$ccr_node" "$ccr_command_root/select-agent.cjs" "$@"
@@ -20,14 +26,20 @@ case "${1:-}" in
   sync-skills)
     exec "$ccr_node" "$ccr_command_root/shared-profile-resources.cjs"
     ;;
+  vision)
+    shift
+    exec "$ccr_node" "$ccr_command_root/vision-routing.cjs" "$@"
+    ;;
   --help|-h|help)
     cat <<'HELP'
 ccr              选择要代理的客户端（只切换配置）
 ccr claude       只代理 Claude Code，自动启动网关和 CLI
+ccr claude --resume / --continue  选择历史会话 / 续接最近会话
 ccr codex        只代理 Codex，自动启动网关和 CLI
 ccr off          停止网关并清空 CCR 所选档案
 ccr status       查看 CCR 当前所选档案
 ccr sync-skills  刷新所选档案的共享 skills
+ccr vision       查看/配置图片分流（set 供应商/视觉模型，off 关闭分流）
 ccr start        启动后台网关
 ccr stop         停止后台网关，保留所选档案
 ccr ui|serve      CCR 管理界面 / 前台服务

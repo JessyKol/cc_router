@@ -45,7 +45,7 @@ fi
 health || { echo 'SQLite 验证失败，请检查编译工具和 Node 版本后重试。' >&2; exit 1; }
 BACKUP_DIR="$CCR_DIR/backups/scripts-$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$BACKUP_DIR"
-for file in CCR_VERSION runtime.cjs initialize-config.cjs shell-config.cjs select-agent.cjs shared-profile-resources.cjs restore-native-configs.cjs install-shell.sh; do
+for file in CCR_VERSION runtime.cjs initialize-config.cjs shell-config.cjs select-agent.cjs shared-profile-resources.cjs restore-native-configs.cjs vision-routing.cjs install-shell.sh; do
   if [ -f "$CCR_DIR/$file" ]; then cp -p "$CCR_DIR/$file" "$BACKUP_DIR/$(basename "$file")"; fi
   if [ "$SCRIPT_DIR" != "$CCR_DIR" ]; then cp "$SCRIPT_DIR/$file" "$CCR_DIR/$file"; fi
 done
